@@ -10,6 +10,7 @@ from api.services.rfq_parser import parse_rfq
 from api.services.inventory import InventoryService
 from api.services.pricing_engine import calculate_price, check_counter_offer
 from api.services.invosmith import InvosmithService
+from api.services.shiprocket import ShiprocketService
 from api.utils.llm import get_llm_response
 from api.models.schemas import (
     ConversationState, BuyerTier, PricingRules, VolumeBreak,
@@ -18,6 +19,7 @@ from api.models.schemas import (
 logger = logging.getLogger(__name__)
 inventory_svc = InventoryService()
 invosmith_svc = InvosmithService()
+shiprocket_svc = ShiprocketService()
 
 INTENT_PROMPT = """Classify this WhatsApp message intent. The sender is a B2B buyer.
 Context: {context}
@@ -168,7 +170,7 @@ async def process_order_node(state: RFQState) -> dict:
     price = state["pricing_result"]
     inv = state["inventory_result"]
 
-    # Generate invoice
+    # Step 1: Generate invoice via Invosmith
     invoice = await invosmith_svc.generate_invoice(
         seller_id=state["seller_id"],
         buyer_name=state.get("buyer_name", "Buyer"),
@@ -180,13 +182,47 @@ async def process_order_node(state: RFQState) -> dict:
         }],
     )
 
-    # Decrement inventory
+    # Step 2: Book courier via Shiprocket
+    shipment = None
+    try:
+        shipment = await shiprocket_svc.create_order_and_book(
+            order_id=invoice.get("invoice_number", "ORD-001"),
+            buyer_name=state.get("buyer_name", "Buyer"),
+            buyer_phone=state["buyer_phone"],
+            buyer_address="",  # TODO: fetch from buyer profile
+            buyer_pincode="121001",  # TODO: fetch from buyer
+            buyer_city="Faridabad",
+            buyer_state="Haryana",
+            seller_name="",
+            pickup_pincode="121001",
+            items=[{"name": rfq.product_name, "qty": rfq.quantity, "rate": price.final_price}],
+            total_amount=price.grand_total,
+            weight=rfq.quantity if rfq.unit == "kg" else 1.0,
+        )
+    except Exception as e:
+        logger.error(f"Shiprocket booking failed: {e}")
+
+    # Step 3: Decrement inventory
     await inventory_svc.decrement_stock(state["seller_id"], inv.product_id, rfq.quantity)
 
-    msg = f"✅ Order confirmed!\n📄 Invoice: {invoice.get('invoice_number', 'N/A')}\n💳 Total: ₹{price.grand_total}\n\nInvoice PDF bhej rahe hain..."
+    # Build response message
+    msg_lines = [
+        "✅ Order confirmed!",
+        f"📄 Invoice: {invoice.get('invoice_number', 'N/A')}",
+        f"💳 Total: ₹{price.grand_total}",
+    ]
+
+    if shipment and shipment.get("awb_number"):
+        msg_lines.append(f"🚚 Courier: {shipment.get('courier_name', 'N/A')}")
+        msg_lines.append(f"📦 AWB: {shipment['awb_number']}")
+        msg_lines.append(f"📍 Track: {shipment.get('tracking_url', '')}")
+    else:
+        msg_lines.append("📦 Dispatch details aapko jaldi milenge")
+
+    msg_lines.append("\nInvoice PDF bhej rahe hain...")
 
     return {
-        "response_message": msg,
+        "response_message": "\n".join(msg_lines),
         "should_send_document": True,
         "document_url": invoice.get("pdf_url"),
         "current_state": ConversationState.ORDER_CONFIRMED,

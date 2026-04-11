@@ -6,10 +6,13 @@ Autonomous B2B commerce agent for Indian SMB sellers.
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
+import logging
 
 from api.config import get_settings
-from api.routes import webhook, sellers, buyers, orders
 from api.utils.redis_store import RedisStore
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -17,14 +20,15 @@ async def lifespan(app: FastAPI):
     """Startup & shutdown lifecycle."""
     settings = get_settings()
 
-    # Initialize Redis connection for conversation state
+    # Initialize Redis (gracefully falls back to in-memory)
     app.state.redis = RedisStore(settings.redis_url)
     await app.state.redis.connect()
 
+    logger.info("🚀 WhatsApp RFQ Agent started")
     yield
 
-    # Cleanup
     await app.state.redis.disconnect()
+    logger.info("🛑 WhatsApp RFQ Agent stopped")
 
 
 app = FastAPI(
@@ -43,12 +47,18 @@ app.add_middleware(
 )
 
 # ─── Routes ───────────────────────────────────────
-app.include_router(webhook.router, prefix="/webhook", tags=["WhatsApp Webhook"])
-app.include_router(sellers.router, prefix="/api/sellers", tags=["Sellers"])
-app.include_router(buyers.router, prefix="/api/buyers", tags=["Buyers"])
-app.include_router(orders.router, prefix="/api/orders", tags=["Orders"])
+from api.routes import webhook_router, sellers_router, buyers_router, orders_router
+
+app.include_router(webhook_router, prefix="/webhook", tags=["WhatsApp Webhook"])
+app.include_router(sellers_router, prefix="/api/sellers", tags=["Sellers"])
+app.include_router(buyers_router, prefix="/api/buyers", tags=["Buyers"])
+app.include_router(orders_router, prefix="/api/orders", tags=["Orders"])
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "whatsapp-rfq-agent"}
+    return {
+        "status": "ok",
+        "service": "whatsapp-rfq-agent",
+        "redis": "connected" if app.state.redis._connected else "in-memory",
+    }

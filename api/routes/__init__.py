@@ -1,20 +1,37 @@
-"""Route package — re-export all routers."""
+"""
+Route package — cleanly re-exports all routers.
+"""
 
+from fastapi import APIRouter
+
+# ─── Webhook ──────────────────────────────────────
 from api.routes.webhook import router as webhook_router
-from api.routes.stubs import sellers_router, buyers_router, orders_router
 
-# Create module-level aliases for main.py imports
-class _Router:
-    pass
+# ─── Sellers ──────────────────────────────────────
+sellers_router = APIRouter()
 
-sellers = _Router()
-sellers.router = sellers_router
+@sellers_router.get("/")
+async def list_sellers():
+    return {"sellers": [], "message": "TODO: Implement seller management"}
 
-buyers = _Router()
-buyers.router = buyers_router
+@sellers_router.post("/pricing-rules")
+async def update_pricing_rules():
+    return {"message": "TODO: Implement pricing rules configuration"}
 
-orders = _Router()
-orders.router = orders_router
+# ─── Buyers ───────────────────────────────────────
+buyers_router = APIRouter()
 
-webhook = _Router()
-webhook.router = webhook_router
+@buyers_router.get("/{seller_id}")
+async def list_buyers(seller_id: str):
+    return {"buyers": [], "message": "TODO: Implement buyer management"}
+
+# ─── Orders ───────────────────────────────────────
+orders_router = APIRouter()
+
+@orders_router.get("/{seller_id}")
+async def list_orders(seller_id: str):
+    return {"orders": [], "message": "TODO: Implement order management"}
+
+@orders_router.get("/{seller_id}/daily-digest")
+async def daily_digest(seller_id: str):
+    return {"message": "TODO: Implement daily digest summary"}

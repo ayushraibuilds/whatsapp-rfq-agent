@@ -1,10 +1,13 @@
 """
 LLM abstraction layer — free-tier-first strategy.
-Priority: Groq (Llama 3.3 70B, free) → Gemini (free) → Claude (paid fallback)
+Priority: Groq (Llama 3.3 70B, free) → Claude (paid fallback)
+Note: Gemini SDK requires Python 3.10+, skipped for now.
 """
 
-from typing import Optional
+import logging
 from api.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 async def get_llm_response(
@@ -15,7 +18,7 @@ async def get_llm_response(
 ) -> str:
     """
     Call the best available free LLM.
-    Falls back through: Groq → Gemini → Claude
+    Falls back: Groq → Claude
     """
     settings = get_settings()
 
@@ -25,25 +28,16 @@ async def get_llm_response(
             return await _call_groq(
                 system_prompt, user_message, json_mode, temperature
             )
-        except Exception:
-            pass  # Fall through to next provider
+        except Exception as e:
+            logger.warning(f"Groq call failed: {e}")
 
-    # Priority 2: Gemini (free tier — 15 req/min, Gemini 2.0 Flash)
-    if settings.gemini_api_key:
-        try:
-            return await _call_gemini(
-                system_prompt, user_message, json_mode, temperature
-            )
-        except Exception:
-            pass
-
-    # Priority 3: Claude (paid — only if others fail)
+    # Priority 2: Claude (paid — only if Groq fails)
     if settings.anthropic_api_key:
         return await _call_claude(
             system_prompt, user_message, json_mode, temperature
         )
 
-    raise RuntimeError("No LLM API key configured. Set GROQ_API_KEY or GEMINI_API_KEY.")
+    raise RuntimeError("No LLM API key configured. Set GROQ_API_KEY in .env")
 
 
 async def _call_groq(
@@ -52,7 +46,7 @@ async def _call_groq(
     json_mode: bool,
     temperature: float,
 ) -> str:
-    """Groq API call — fastest inference, free tier available."""
+    """Groq API — fastest inference, free tier."""
     from groq import AsyncGroq
 
     settings = get_settings()
@@ -75,39 +69,13 @@ async def _call_groq(
     return response.choices[0].message.content
 
 
-async def _call_gemini(
-    system_prompt: str,
-    user_message: str,
-    json_mode: bool,
-    temperature: float,
-) -> str:
-    """Google Gemini API call — generous free tier."""
-    import google.generativeai as genai
-
-    settings = get_settings()
-    genai.configure(api_key=settings.gemini_api_key)
-
-    model = genai.GenerativeModel(
-        "gemini-2.0-flash",
-        system_instruction=system_prompt,
-        generation_config=genai.GenerationConfig(
-            temperature=temperature,
-            max_output_tokens=2048,
-            response_mime_type="application/json" if json_mode else "text/plain",
-        ),
-    )
-
-    response = await model.generate_content_async(user_message)
-    return response.text
-
-
 async def _call_claude(
     system_prompt: str,
     user_message: str,
     json_mode: bool,
     temperature: float,
 ) -> str:
-    """Claude API — paid fallback for when free tiers are exhausted."""
+    """Claude API — paid fallback."""
     import httpx
 
     settings = get_settings()
