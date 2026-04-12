@@ -41,7 +41,11 @@ class Settings(BaseSettings):
     shiprocket_email: str = ""
     shiprocket_password: str = ""
 
-    # ─── LLM (priority: Groq free → Gemini free → Claude paid)
+    # ─── Razorpay (UPI payment links) ─────────────
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+
+    # ─── LLM (priority: Groq free → Claude paid)
     groq_api_key: str = ""
     gemini_api_key: str = ""
     anthropic_api_key: str = ""

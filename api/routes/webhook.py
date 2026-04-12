@@ -8,6 +8,7 @@ import logging
 
 from api.config import get_settings
 from api.services.whatsapp import WhatsAppService
+from api.services.voice import WhisperService
 from api.agents.graph import build_rfq_graph
 from api.models.schemas import ConversationContext, AgentMode
 from api.utils.database import get_seller_for_buyer, upsert_buyer, save_quote
@@ -15,6 +16,7 @@ from api.utils.database import get_seller_for_buyer, upsert_buyer, save_quote
 router = APIRouter()
 logger = logging.getLogger(__name__)
 wa = WhatsAppService()
+whisper = WhisperService()
 
 # Compile graph once at module load
 _graph = None
@@ -52,6 +54,23 @@ async def receive_message(request: Request):
     sender = parsed["sender"]
     text = parsed["text"]
     msg_id = parsed["message_id"]
+
+    # ─── Voice Note Transcription ─────────────────
+    if parsed["type"] == "audio" and text == "[VOICE_NOTE]":
+        # Extract media_id from the webhook payload
+        try:
+            audio_msg = body["entry"][0]["changes"][0]["value"]["messages"][0]
+            media_id = audio_msg.get("audio", {}).get("id")
+            if media_id:
+                transcribed = await whisper.transcribe_whatsapp_voice(media_id)
+                if transcribed:
+                    text = transcribed
+                    logger.info(f"🎙️ Voice transcribed: {text[:80]}...")
+                else:
+                    await wa.send_text(sender, "Maaf kijiye, voice message samajh nahi aaya. Text mein bhejein? 🙏")
+                    return {"status": "transcription_failed"}
+        except Exception as e:
+            logger.error(f"Voice note processing failed: {e}")
 
     logger.info(f"📩 Message from {sender}: {text[:80]}...")
 

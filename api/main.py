@@ -24,9 +24,32 @@ async def lifespan(app: FastAPI):
     app.state.redis = RedisStore(settings.redis_url)
     await app.state.redis.connect()
 
+    # Schedule daily digest at 9 PM IST
+    try:
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler
+        from api.services.daily_digest import send_daily_digest_to_all_sellers
+
+        scheduler = AsyncIOScheduler()
+        scheduler.add_job(
+            send_daily_digest_to_all_sellers,
+            "cron",
+            hour=21, minute=0,
+            timezone="Asia/Kolkata",
+            id="daily_digest",
+            replace_existing=True,
+        )
+        scheduler.start()
+        app.state.scheduler = scheduler
+        logger.info("📊 Daily digest scheduled for 9 PM IST")
+    except ImportError:
+        logger.warning("APScheduler not installed — daily digest disabled")
+        app.state.scheduler = None
+
     logger.info("🚀 WhatsApp RFQ Agent started")
     yield
 
+    if app.state.scheduler:
+        app.state.scheduler.shutdown()
     await app.state.redis.disconnect()
     logger.info("🛑 WhatsApp RFQ Agent stopped")
 
@@ -34,7 +57,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="WhatsApp RFQ Agent",
     description="Autonomous B2B commerce agent — RFQ → Quote → Invoice → Dispatch",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -57,8 +80,11 @@ app.include_router(orders_router, prefix="/api/orders", tags=["Orders"])
 
 @app.get("/health")
 async def health():
+    scheduler = getattr(app.state, "scheduler", None)
     return {
         "status": "ok",
         "service": "whatsapp-rfq-agent",
+        "version": "0.2.0",
         "redis": "connected" if app.state.redis._connected else "in-memory",
+        "digest_scheduler": "active" if scheduler and scheduler.running else "inactive",
     }
